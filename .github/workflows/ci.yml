@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # Root lockfile covers the apps/* workspaces (incl. better-sqlite3 native addon)
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build site (Next.js)
+        run: npm run build
+
+      - name: Build prompts app (Astro)
+        run: npm run build --workspace=@jechav/prompts
+
+      - name: Unit tests (prompts app)
+        run: npm test --workspace=@jechav/prompts
