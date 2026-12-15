@@ -11,10 +11,23 @@
 
       <div class="field">
         <label for="prompt-title">Title</label>
-        <div style="display: flex;">
+        <div class="title-row">
           <input type="text" id="prompt-title" name="title" required autocomplete="off" />
-          <span class="field-error" id="title-error" hidden>Title is required.</span>
+          <button
+            type="button"
+            id="generate-btn"
+            class="icon-btn"
+            title="Generate title and suggest tags from content"
+            aria-label="Generate title and suggest tags from content"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+              <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z" />
+            </svg>
+          </button>
         </div>
+        <span class="field-error" id="title-error" hidden>Title is required.</span>
+        <span class="gen-status" id="gen-status" role="status" aria-live="polite" hidden></span>
       </div>
 
       <div class="field">
@@ -39,6 +52,9 @@
           <ul class="tag-suggestions" id="tag-suggestions" role="listbox" hidden></ul>
         </div>
         <input type="hidden" id="tags-hidden" name="tags" value="" />
+        <div class="tag-ideas" id="tag-ideas" hidden>
+          <span class="tag-ideas__label">Suggested:</span>
+        </div>
       </div>
 
       <div class="modal-footer">
@@ -123,6 +139,12 @@
     gap: 1.25rem;
   }
 
+  #prompt-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
   .modal-heading {
     font-size: 1.15rem;
     font-weight: 600;
@@ -156,6 +178,51 @@
 
   input[type="text"]:focus,
   textarea:focus { border-color: #555; }
+
+  .title-row { display: flex; gap: 0.5rem; align-items: stretch; }
+
+  .icon-btn {
+    flex: none;
+    width: 2.5rem;
+    border: 1px solid #d1d1d1;
+    border-radius: 8px;
+    background: #fff;
+    color: #444;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s, color 0.15s;
+  }
+  .icon-btn:hover:not(:disabled) { background: #f5f5f5; color: #111; }
+  .icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .icon-btn.is-loading svg { animation: gen-pulse 0.9s ease-in-out infinite; }
+  @keyframes gen-pulse { 50% { opacity: 0.3; transform: scale(0.85); } }
+  @media (prefers-reduced-motion: reduce) { .icon-btn.is-loading svg { animation: none; } }
+
+  .gen-status { font-size: 0.8125rem; color: #555; }
+  .gen-status.is-error { color: #c0392b; }
+  .gen-status[hidden], .tag-ideas[hidden] { display: none; }
+
+  .tag-ideas {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.35rem;
+  }
+  .tag-ideas__label { font-size: 0.8125rem; color: #666; }
+  /* Created from JS, so Astro's scoped styles don't reach it */
+  :global(.tag-idea) {
+    border: 1px dashed #aaa;
+    background: #fff;
+    border-radius: 99px;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.8125rem;
+    color: #333;
+    cursor: pointer;
+  }
+  :global(.tag-idea:hover) { background: #f5f5f5; border-style: solid; }
 
   .field-error {
     font-size: 0.8125rem;
@@ -314,6 +381,9 @@
   const cancelBtn    = document.getElementById('modal-cancel-btn') as HTMLButtonElement;
   const submitBtn    = document.getElementById('modal-submit-btn') as HTMLButtonElement;
   const titleError   = document.getElementById('title-error') as HTMLElement;
+  const generateBtn  = document.getElementById('generate-btn') as HTMLButtonElement;
+  const genStatus    = document.getElementById('gen-status') as HTMLElement;
+  const tagIdeas     = document.getElementById('tag-ideas') as HTMLElement;
 
   let activeTags: string[] = [];
   let suggestTimeout: ReturnType<typeof setTimeout>;
@@ -400,6 +470,78 @@
     setTimeout(hideSuggestions, 150);
   });
 
+  // ── Generate title + suggested tags ──────────────────────────────────────
+
+  function setGenStatus(msg: string, isError = false) {
+    genStatus.textContent = msg;
+    genStatus.hidden = !msg;
+    genStatus.classList.toggle('is-error', isError);
+  }
+
+  function clearTagIdeas() {
+    tagIdeas.querySelectorAll('.tag-idea').forEach((el) => el.remove());
+    tagIdeas.hidden = true;
+  }
+
+  function showTagIdeas(tags: string[]) {
+    clearTagIdeas();
+    const fresh = tags.filter((t) => !activeTags.includes(t));
+    fresh.forEach((tag) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tag-idea';
+      btn.textContent = `+ ${tag}`;
+      btn.addEventListener('click', () => {
+        addTag(tag);
+        btn.remove();
+        if (!tagIdeas.querySelector('.tag-idea')) tagIdeas.hidden = true;
+      });
+      tagIdeas.appendChild(btn);
+    });
+    tagIdeas.hidden = fresh.length === 0;
+  }
+
+  generateBtn.addEventListener('click', async () => {
+    if (!contentInput.value.trim()) {
+      setGenStatus('Add some content first, then generate.', true);
+      contentInput.focus();
+      return;
+    }
+    setGenStatus('Generating…');
+    generateBtn.disabled = true;
+    generateBtn.classList.add('is-loading');
+    try {
+      const res = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ content: contentInput.value }).toString(),
+        redirect: 'manual', // expired session → opaque redirect, handled below
+      });
+      if (res.type === 'opaqueredirect') {
+        setGenStatus('Session expired. Reload and sign in again.', true);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setGenStatus(data.error ?? 'Generation failed. Please try again.', true);
+        return;
+      }
+      // Fill an empty title directly; ask before replacing one the user wrote.
+      const current = titleInput.value.trim();
+      if (!current || current === data.title || confirm(`Replace the current title with “${data.title}”?`)) {
+        titleInput.value = data.title;
+        titleError.hidden = true;
+      }
+      showTagIdeas(data.tags ?? []);
+      setGenStatus('');
+    } catch {
+      setGenStatus('Network error. Please try again.', true);
+    } finally {
+      generateBtn.disabled = false;
+      generateBtn.classList.remove('is-loading');
+    }
+  });
+
   // ── Open / close ─────────────────────────────────────────────────────────
 
   function resetForm() {
@@ -410,6 +552,10 @@
     activeTags = [];
     renderChips();
     titleError.hidden = true;
+    setGenStatus('');
+    clearTagIdeas();
+    generateBtn.disabled = false;
+    generateBtn.classList.remove('is-loading');
     deleteBtn.hidden = true;
     deleteConfirm.hidden = true;
     submitBtn.disabled = false;
