@@ -25,6 +25,8 @@ npm run dev
 |-----------------|----------|----------------|------------------------------------|
 | `AUTH_PASSWORD` | ✅       | —              | Password to log in to the library  |
 | `DATABASE_PATH` | No       | `./prompts.db` | Path to the SQLite database file   |
+| `OPENROUTER_API_KEY` | No  | —              | Enables the ✨ generate title/tags button in the Prompt Modal |
+| `OPENROUTER_MODEL`   | No  | `anthropic/claude-haiku-4.5` | OpenRouter model id used for generation |
 
 ## Running tests
 
